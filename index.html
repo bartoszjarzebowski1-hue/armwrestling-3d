@@ -1,0 +1,196 @@
+
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Armwrestling Biomechanics 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#edf4ff;font:15px Arial,sans-serif}
+header{padding:16px;background:#17263a}
+h1{font-size:21px;margin:0 0 5px}
+main{display:grid;grid-template-columns:1fr 290px}
+#scene{height:calc(100vh - 65px);min-height:500px}
+aside{padding:18px;background:#19283b}
+h2{font-size:15px;color:#65d5b5}
+label{display:block;margin-top:18px}
+input{width:100%;accent-color:#65d5b5}
+button{padding:10px;margin:4px;background:#29445b;color:white;border:1px solid #58738c;border-radius:7px;cursor:pointer}
+button.active{background:#176c59}
+small{color:#aabbd0}
+@media(max-width:750px){
+main{grid-template-columns:1fr}
+#scene{height:55vh;min-height:350px}
+aside{padding:14px}
+}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<header>
+<h1>Armwrestling Biomechanics 3D</h1>
+<small>Interaktywny prototyp analizy pozycji</small>
+</header>
+<main>
+<div id="scene"></div>
+<aside>
+<h2>Widok</h2>
+<button id="anatomy" class="active">Anatomiczny</button>
+<button id="technical">Techniczny</button>
+<label><input type="checkbox" id="vectors" checked> Wektory sił</label>
+<h2>Pozycja zawodnika A</h2>
+<label>Kąt łokcia: <span id="elbowV">90°</span>
+<input id="elbow" type="range" min="55" max="125" value="90"></label>
+<label>Zgięcie nadgarstka: <span id="wristV">15°</span>
+<input id="wrist" type="range" min="-35" max="55" value="15"></label>
+<label>Zaangażowanie barku: <span id="shoulderV">55%</span>
+<input id="shoulder" type="range" min="0" max="100" value="55"></label>
+<label>Rotacja tułowia: <span id="torsoV">10°</span>
+<input id="torso" type="range" min="-35" max="35" value="10"></label>
+<h2>Parametry</h2>
+<p>Ramię dźwigni: <b id="lever">1.00</b></p>
+<p>Pozycja: <b id="position">Neutralna</b></p>
+<p><small>Obracaj kamerę myszą. Kółkiem przybliżaj i oddalaj widok.</small></p>
+<hr>
+<small>Model poglądowy. Nie jest jeszcze zwalidowanym solverem biomechanicznym ani pomiarem rzeczywistych sił.</small>
+</aside>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const host=document.getElementById('scene');
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x101827);
+const camera=new THREE.PerspectiveCamera(45,1,.1,100);
+camera.position.set(0,5.5,10);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+host.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,2,0);
+controls.enableDamping=true;
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x35445a,2));
+const light=new THREE.DirectionalLight(0xffffff,2);
+light.position.set(4,8,5);scene.add(light);
+
+const mat=(color)=>new THREE.MeshStandardMaterial({color,roughness:.65});
+const skinA=mat(0xc98e69),skinB=mat(0x9b7058);
+const shirtA=mat(0x248b7b),shirtB=mat(0x435f9d);
+const tableMat=mat(0x43566d),dark=mat(0x202c3b);
+
+function ball(parent,pos,size,material){
+ const m=new THREE.Mesh(new THREE.SphereGeometry(1,20,16),material);
+ m.position.set(...pos);m.scale.set(...size);parent.add(m);return m;
+}
+function rod(parent,a,b,r,material){
+ const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b);
+ const d=B.clone().sub(A);
+ const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,d.length(),16),material);
+ m.position.copy(A.add(B).multiplyScalar(.5));
+ m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
+ parent.add(m);return m;
+}
+function box(parent,pos,size,material){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(...size),material);
+ m.position.set(...pos);parent.add(m);return m;
+}
+
+// Stół
+const table=new THREE.Group();scene.add(table);
+box(table,[0,1.15,0],[4.5,.2,2.5],tableMat);
+for(const x of [-1.7,1.7])for(const z of [-.85,.85])
+ rod(table,[x,.05,z],[x,1.05,z],.07,dark);
+for(const x of [-.7,.7])
+ box(table,[x,1.3,0],[.7,.12,.8],dark);
+for(const z of [-.95,.95])
+ rod(table,[-.3,1.25,z],[.3,1.25,z],.04,mat(0x9baabd));
+
+// Zawodnicy
+function athlete(side,shirt,skin){
+ const root=new THREE.Group();scene.add(root);
+ root.position.set(side*1.65,0,side*.55);
+ root.rotation.y=side===1?Math.PI:0;
+ const torso=new THREE.Group();root.add(torso);
+ torso.position.y=1.65;
+ ball(torso,[0,.65,0],[.72,.95,.4],shirt);
+ ball(torso,[0,1.55,0],[.4,.45,.35],skin);
+ ball(torso,[-.48,1.05,0],[.3,.34,.3],skin);
+ ball(torso,[.48,1.05,0],[.3,.34,.3],skin);
+ const arm=new THREE.Group();torso.add(arm);
+ arm.position.set(-.48,1.08,0);
+ rod(arm,[0,0,0],[0,-.55,.18],.18,skin);
+ ball(arm,[0,-.55,.18],[.2,.2,.2],skin);
+ rod(arm,[0,-.55,.18],[0,-1.15,.62],.14,skin);
+ ball(arm,[0,-1.15,.62],[.15,.15,.15],skin);
+ ball(arm,[0,-1.18,.83],[.18,.12,.27],skin);
+ for(let i=0;i<4;i++)
+ rod(arm,[-.12+i*.08,-1.18,.9],[-.12+i*.08,-1.2,1.12],.023,skin);
+ return {torso,arm};
+}
+const A=athlete(-1,shirtA,skinA);
+const B=athlete(1,shirtB,skinB);
+
+const arrows=new THREE.Group();scene.add(arrows);
+function arrow(origin,direction,color,length){
+ arrows.add(new THREE.ArrowHelper(
+ new THREE.Vector3(...direction).normalize(),
+ new THREE.Vector3(...origin),length,color,.18,.1));
+}
+function update(){
+ const elbow=+document.getElementById('elbow').value;
+ const wrist=+document.getElementById('wrist').value;
+ const shoulder=+document.getElementById('shoulder').value;
+ const torso=+document.getElementById('torso').value;
+
+ elbowV.textContent=elbow+'°';
+ wristV.textContent=wrist+'°';
+ shoulderV.textContent=shoulder+'%';
+ torsoV.textContent=torso+'°';
+
+ A.torso.rotation.y=THREE.MathUtils.degToRad(torso);
+ A.arm.rotation.x=THREE.MathUtils.degToRad(elbow-90)*.55;
+ A.arm.rotation.z=THREE.MathUtils.degToRad((shoulder-50)*.18);
+
+ arrows.clear();
+ if(document.getElementById('vectors').checked){
+  arrow([-.15,3.55,.1],[.55,.05,.18],0xffc857,1.1);
+  arrow([.1,3.48,.15],[-.55,.03,-.12],0x57b8ff,1.05);
+  arrow([-.55,3.1,.2],[0,.8,-.12],0x56c2a5,.8);
+ }
+ lever.textContent=(1+Math.abs(Math.sin((elbow-90)*Math.PI/180))*.35).toFixed(2);
+ position.textContent=shoulder>72&&wrist<0?'Presja barkiem':wrist>30?'Zgięty nadgarstek':'Neutralna';
+}
+['elbow','wrist','shoulder','torso','vectors'].forEach(id=>
+ document.getElementById(id).addEventListener('input',update));
+
+document.getElementById('anatomy').onclick=()=>{
+ anatomy.classList.add('active');technical.classList.remove('active');
+ skinA.color.set(0xc98e69);skinB.color.set(0x9b7058);
+ shirtA.color.set(0x248b7b);shirtB.color.set(0x435f9d);
+};
+document.getElementById('technical').onclick=()=>{
+ technical.classList.add('active');anatomy.classList.remove('active');
+ skinA.color.set(0x8ba0b8);skinB.color.set(0x8ba0b8);
+ shirtA.color.set(0x263b50);shirtB.color.set(0x263b50);
+};
+
+function resize(){
+ const w=host.clientWidth,h=host.clientHeight;
+ renderer.setSize(w,h);
+ camera.aspect=w/h;camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(host);
+resize();update();
+function animate(){
+ requestAnimationFrame(animate);
+ controls.update();renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
