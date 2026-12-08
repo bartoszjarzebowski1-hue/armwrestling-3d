@@ -3,6 +3,483 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Armwrestling Biomechanics 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10141c;color:#edf2f7;font-family:Arial,sans-serif}
+header{padding:16px 20px;background:#1a2230;border-bottom:1px solid #354052}
+h1{font-size:21px;margin:0 0 5px}
+header p{margin:0;color:#aab6c6;font-size:13px}
+main{display:grid;grid-template-columns:330px 1fr;min-height:calc(100vh - 65px)}
+aside{padding:16px;background:#171e29;overflow-y:auto;max-height:calc(100vh - 65px)}
+h2{font-size:16px;margin:8px 0 14px}
+h3{font-size:14px;color:#8fbaff;margin:18px 0 10px}
+.player{border:1px solid #354052;border-radius:10px;padding:12px;margin-bottom:15px}
+.field{display:grid;grid-template-columns:1fr 105px;align-items:center;gap:8px;margin:9px 0}
+.field label{font-size:12px;color:#d0d8e3}
+input{width:100%;padding:8px;border:1px solid #46546a;border-radius:6px;background:#0d131d;color:white;font-size:14px}
+input:focus{outline:2px solid #4285ef}
+.unit{font-size:10px;color:#8291a5}
+button,select{background:#26364c;color:white;border:1px solid #52647e;border-radius:7px;padding:10px;cursor:pointer}
+button:hover{background:#385477}
+button.active{background:#1768bd;border-color:#65aaff}
+.controls{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+.controls button{flex:1}
+select{width:100%;margin:7px 0}
+#scene{position:relative;min-width:0;min-height:600px}
+#scene canvas{display:block;width:100%;height:100%}
+#status{position:absolute;bottom:15px;left:15px;background:#111c;color:#dce8f8;padding:10px 13px;border-radius:8px;font-size:12px;pointer-events:none}
+#help{font-size:11px;line-height:1.5;color:#98a8bb;margin-top:15px}
+@media(max-width:800px){
+ main{grid-template-columns:1fr}
+ aside{max-height:none;order:2}
+ #scene{height:60vh;min-height:400px;order:1}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>Armwrestling Biomechanics 3D</h1>
+<p>Model anatomiczny · konfiguracja zawodników · symulacja technik</p>
+</header>
+
+<main>
+<aside>
+<h2>Wymiary zawodników</h2>
+<div id="forms"></div>
+
+<h3>Ustawienia pojedynku</h3>
+<label for="technique">Technika</label>
+<select id="technique">
+<option value="toproll">Top Roll</option>
+<option value="hook">Hook</option>
+<option value="press">Press</option>
+</select>
+
+<div class="controls">
+<button id="play">Start</button>
+<button id="pause">Pauza</button>
+<button id="reset">Reset</button>
+</div>
+
+<h3>Widok</h3>
+<div class="controls">
+<button id="anatomy" class="active">Anatomiczny</button>
+<button id="technical">Techniczny</button>
+</div>
+<button id="camera" style="width:100%">Przywróć kamerę</button>
+
+<div id="help">
+Zmiana wymiarów automatycznie aktualizuje geometrię modeli.
+Kamerę można obracać myszą lub palcem, a przybliżenie kontrolować kółkiem lub gestem.
+<br><br>
+Animacja technik jest obecnie demonstracją ruchu. Nie stanowi jeszcze fizycznej symulacji sił ani przewidywania wyniku walki.
+</div>
+</aside>
+
+<section id="scene">
+<div id="status">Gotowy do pojedynku · Zmień wymiary zawodników</div>
+</section>
+</main>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import {OrbitControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js';
+
+const defaults = {
+ A:{
+  arm:32,forearm:29,hand:20,fingers:10,wrist:18,
+  height:180,weight:95,shoulders:48,torso:55,
+  thumb:6.5,index:10,middle:11,ring:10,little:8
+ },
+ B:{
+  arm:34,forearm:30,hand:21,fingers:11,wrist:19,
+  height:185,weight:100,shoulders:50,torso:57,
+  thumb:7,index:10.5,middle:11.5,ring:10.5,little:8.5
+ }
+};
+
+const labels={
+ arm:'Długość ramienia',forearm:'Długość przedramienia',
+ hand:'Długość dłoni',fingers:'Długość palców',
+ wrist:'Obwód nadgarstka',height:'Wzrost',weight:'Masa ciała',
+ shoulders:'Szerokość barków',torso:'Długość tułowia',
+ thumb:'Kciuk',index:'Palec wskazujący',
+ middle:'Palec środkowy',ring:'Palec serdeczny',
+ little:'Mały palec'
+};
+
+const units={weight:'kg'};
+const data=structuredClone(defaults);
+const forms=document.querySelector('#forms');
+
+function buildForm(id){
+ const box=document.createElement('div');
+ box.className='player';
+ box.innerHTML=`<h3>${id==='A'?'ZAWODNIK A':'PRZECIWNIK B'}</h3>`;
+ Object.keys(labels).forEach(key=>{
+  const row=document.createElement('div');
+  row.className='field';
+  const unit=units[key]||'cm';
+  row.innerHTML=`
+   <label for="${id}_${key}">${labels[key]}<br><span class="unit">${unit}</span></label>
+   <input id="${id}_${key}" type="number" min="0.1" max="300"
+    step="0.1" value="${data[id][key]}" inputmode="decimal">
+  `;
+  box.appendChild(row);
+  const input=row.querySelector('input');
+  input.addEventListener('input',()=>{
+   const value=Number(input.value.replace(',','.'));
+   if(Number.isFinite(value)&&value>0){
+    data[id][key]=value;
+    updateAthletes();
+   }
+  });
+ });
+ return box;
+}
+
+forms.append(buildForm('A'),buildForm('B'));
+
+const scene=document.querySelector('#scene');
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(scene.clientWidth,scene.clientHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+scene.appendChild(renderer.domElement);
+
+const world=new THREE.Scene();
+world.background=new THREE.Color(0x101722);
+world.fog=new THREE.Fog(0x101722,7,17);
+
+const camera=new THREE.PerspectiveCamera(42,scene.clientWidth/scene.clientHeight,.1,100);
+camera.position.set(3.5,3.0,4.7);
+
+const orbit=new OrbitControls(camera,renderer.domElement);
+orbit.target.set(0,1.05,0);
+orbit.enableDamping=true;
+orbit.minDistance=2;
+orbit.maxDistance=9;
+
+world.add(new THREE.HemisphereLight(0xc9dcff,0x29303b,2));
+
+const light=new THREE.DirectionalLight(0xffffff,3);
+light.position.set(3,6,4);
+light.castShadow=true;
+world.add(light);
+
+const fill=new THREE.DirectionalLight(0x8dbbff,1.1);
+fill.position.set(-4,3,-4);
+world.add(fill);
+
+function material(color,roughness=.7){
+ return new THREE.MeshStandardMaterial({color,roughness});
+}
+
+const skinA=material(0xb98265);
+const skinB=material(0x98664f);
+const shirtA=material(0x263e60);
+const shirtB=material(0x762e35);
+const tableMat=material(0x252e3b);
+const padMat=material(0x111820);
+const metal=material(0x687789,.35);
+const floorMat=material(0x1b222d);
+
+function addBox(parent,w,h,d,mat,x,y,z){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+ m.position.set(x,y,z);
+ m.castShadow=true;m.receiveShadow=true;
+ parent.add(m);return m;
+}
+
+function addSphere(parent,mat,pos,scale){
+ const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,18),mat);
+ m.position.set(...pos);m.scale.set(...scale);
+ m.castShadow=true;parent.add(m);return m;
+}
+
+function segment(parent,mat,radius){
+ const mesh=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,1,16),mat);
+ mesh.castShadow=true;
+ parent.add(mesh);
+ return mesh;
+}
+
+function setSegment(mesh,a,b){
+ const start=new THREE.Vector3(...a);
+ const end=new THREE.Vector3(...b);
+ const direction=end.clone().sub(start);
+ mesh.position.copy(start).add(end).multiplyScalar(.5);
+ mesh.scale.set(1,direction.length(),1);
+ mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.normalize());
+}
+
+function createTable(){
+ const group=new THREE.Group();
+ world.add(group);
+
+ addBox(group,1.5,.14,.95,tableMat,0,.92,0);
+ addBox(group,1.25,.04,.08,metal,0,1.01,0);
+
+ for(const x of [-.42,.42]){
+  addBox(group,.25,.07,.25,padMat,x,1.035,-.23);
+  addBox(group,.25,.07,.25,padMat,x,1.035,.23);
+ }
+
+ addBox(group,.10,.10,.10,metal,-.65,1.04,0);
+ addBox(group,.10,.10,.10,metal,.65,1.04,0);
+
+ for(const x of [-.58,.58]){
+  for(const z of [-.32,.32]){
+   addBox(group,.075,.9,.075,metal,x,.45,z);
+  }
+ }
+ addBox(group,12,.1,12,floorMat,0,-.08,0);
+}
+createTable();
+
+function createAthlete(id){
+ const group=new THREE.Group();
+ world.add(group);
+
+ const skin=id==='A'?skinA:skinB;
+ const shirt=id==='A'?shirtA:shirtB;
+ const side=id==='A'?-1:1;
+ const armParts={};
+
+ // Tułów, barki i głowa
+ const torso=addSphere(group,shirt,[0,1.65,side*.72],[.38,.55,.27]);
+ const chest=addSphere(group,shirt,[0,1.78,side*.62],[.43,.30,.29]);
+ const neck=addSphere(group,skin,[0,2.14,side*.60],[.13,.18,.13]);
+ const head=addSphere(group,skin,[0,2.38,side*.59],[.19,.24,.18]);
+
+ const shoulder=addSphere(group,shirt,[-.34,1.96,side*.50],[.23,.22,.23]);
+ const shoulder2=addSphere(group,shirt,[.34,1.96,side*.50],[.23,.22,.23]);
+
+ // Druga ręka wzdłuż ciała
+ const restingUpper=segment(group,skin,.105);
+ const restingFore=segment(group,skin,.085);
+ const restingHand=addSphere(group,skin,[.42,1.20,side*.72],[.10,.07,.08]);
+
+ // Prawa ręka zawodnika
+ armParts.upper=segment(group,skin,.12);
+ armParts.fore=segment(group,skin,.095);
+ armParts.elbow=addSphere(group,skin,[0,1,0],[.12,.12,.12]);
+ armParts.wrist=addSphere(group,skin,[0,1,0],[.085,.085,.085]);
+ armParts.palm=addSphere(group,skin,[0,1,0],[.115,.075,.14]);
+ armParts.fingers=[];
+
+ for(let i=0;i<4;i++){
+  armParts.fingers.push(segment(group,skin,.025));
+ }
+ armParts.thumb=segment(group,skin,.03);
+
+ armParts.upperJoint=shoulder;
+ armParts.handParts={};
+
+ return {
+  id,group,side,skin,shirt,armParts,
+  torso,chest,head,neck,
+  restingUpper,restingFore,restingHand
+ };
+}
+
+const athletes={
+ A:createAthlete('A'),
+ B:createAthlete('B')
+};
+
+function updateAthlete(athlete){
+ const d=data[athlete.id];
+ const s=athlete.side;
+ const p=athlete.armParts;
+
+ // Skala segmentów na podstawie wymiarów w centymetrach.
+ const arm=d.arm/100;
+ const fore=d.forearm/100;
+ const hand=d.hand/100;
+ const wristWidth=Math.max(.055,d.wrist/100*.42);
+
+ const elbow=[-.30,1.13,s*.28];
+ const wrist=[0,1.22,0];
+ const shoulder=[-.34,1.96,s*(.28+arm)];
+
+ // Bark i tułów
+ athlete.group.scale.set(
+  THREE.MathUtils.clamp(d.shoulders/48,.7,1.4),
+  THREE.MathUtils.clamp(d.height/180,.75,1.3),
+  THREE.MathUtils.clamp(d.torso/55,.7,1.4)
+ );
+
+ p.elbow.position.set(...elbow);
+ p.elbow.scale.set(.12,.12,.12);
+ setSegment(p.upper,shoulder,elbow);
+ setSegment(p.fore,elbow,wrist);
+ p.wrist.position.set(...wrist);
+ p.wrist.scale.set(wristWidth,.075,wristWidth);
+ p.palm.position.set(0,1.23,s*.025);
+ p.palm.scale.set(.12,Math.max(.055,hand*.32),Math.max(.09,hand*.42));
+
+ // Palce obejmujące dłoń przeciwnika.
+ const fingerKeys=['index','middle','ring','little'];
+ const spread=[-.075,-.025,.025,.075];
+ p.fingers.forEach((finger,i)=>{
+  const length=(d[fingerKeys[i]]||d.fingers)/100;
+  const x=spread[i];
+  const a=[x,1.24,s*.025];
+  const b=[x*.7,1.22,s*(.025+length*.48)];
+  setSegment(finger,a,b);
+ });
+ const thumbLength=d.thumb/100;
+ setSegment(p.thumb,[-.12,1.23,s*.01],[-.10,1.19,s*(.01+thumbLength*.6)]);
+
+ // Ręka spoczynkowa
+ setSegment(athlete.restingUpper,[.34,1.94,s*.48],[.40,1.48,s*.68]);
+ setSegment(athlete.restingFore,[.40,1.48,s*.68],[.42,1.20,s*.72]);
+
+ // Pozycja tułowia zależna od wzrostu.
+ athlete.group.position.z=0;
+}
+
+function updateAthletes(){
+ updateAthlete(athletes.A);
+ updateAthlete(athletes.B);
+ updateStatus();
+}
+updateAthletes();
+
+// Siedziska
+for(const s of [-1,1]){
+ addBox(world,.65,.12,.55,metal,0,.65,s*1.12);
+ addBox(world,.65,.65,.12,tableMat,0,.34,s*1.38);
+}
+
+// Techniczny układ odniesienia
+const axes=new THREE.AxesHelper(.6);
+axes.position.set(0,1.05,0);
+world.add(axes);
+
+const grid=new THREE.GridHelper(8,24,0x42536a,0x273342);
+grid.position.y=-.025;
+world.add(grid);
+
+let playing=false;
+let elapsed=0;
+let currentView='anatomy';
+let currentTechnique='toproll';
+
+const status=document.querySelector('#status');
+
+function updateStatus(){
+ status.textContent=
+ `Zawodnik A: ramię ${data.A.arm} cm · przedramię ${data.A.forearm} cm | `+
+ `Przeciwnik B: ramię ${data.B.arm} cm · przedramię ${data.B.forearm} cm`;
+}
+
+function setView(view){
+ currentView=view;
+ axes.visible=view==='technical';
+ grid.visible=view==='technical';
+ document.querySelector('#anatomy').classList.toggle('active',view==='anatomy');
+ document.querySelector('#technical').classList.toggle('active',view==='technical');
+}
+
+document.querySelector('#anatomy').onclick=()=>setView('anatomy');
+document.querySelector('#technical').onclick=()=>setView('technical');
+
+document.querySelector('#technique').addEventListener('change',e=>{
+ currentTechnique=e.target.value;
+ elapsed=0;
+ updateStatus();
+});
+
+document.querySelector('#play').onclick=()=>{
+ playing=true;
+ status.textContent='Symulacja ruchu: '+currentTechnique.toUpperCase();
+};
+document.querySelector('#pause').onclick=()=>playing=false;
+document.querySelector('#reset').onclick=()=>{
+ playing=false;
+ elapsed=0;
+ updateAnimation(0);
+ updateStatus();
+};
+
+document.querySelector('#camera').onclick=()=>{
+ camera.position.set(3.5,3,4.7);
+ orbit.target.set(0,1.05,0);
+ orbit.update();
+};
+
+function updateAnimation(t){
+ const a=athletes.A.armParts;
+ const b=athletes.B.armParts;
+ const tech=currentTechnique;
+ const wave=playing?Math.sin(t*1.5):0;
+
+ let ax=0,az=0,bx=0,bz=0;
+
+ if(tech==='toproll'){
+  ax=-.10*wave; az=.10*Math.abs(wave);
+  bx=.07*wave; bz=-.06*Math.abs(wave);
+ }
+ if(tech==='hook'){
+  ax=.07*wave; az=-.10*Math.abs(wave);
+  bx=-.06*wave; bz=.08*Math.abs(wave);
+ }
+ if(tech==='press'){
+  ax=-.08*Math.abs(wave); az=.12*wave;
+  bx=.04*Math.abs(wave); bz=-.07*wave;
+ }
+
+ a.palm.position.x=ax;
+ a.palm.position.z=.025+az;
+ b.palm.position.x=bx;
+ b.palm.position.z=-.025+bz;
+
+ a.wrist.position.x=ax;
+ a.wrist.position.z=az;
+ b.wrist.position.x=bx;
+ b.wrist.position.z=bz;
+}
+
+let last=0;
+function animate(now){
+ requestAnimationFrame(animate);
+ const dt=Math.min((now-last)/1000,.05);
+ last=now;
+
+ if(playing){
+  elapsed+=dt;
+  updateAnimation(elapsed);
+ }
+ orbit.update();
+ renderer.render(world,camera);
+}
+requestAnimationFrame(animate);
+
+function resize(){
+ const w=scene.clientWidth;
+ const h=scene.clientHeight;
+ camera.aspect=w/h;
+ camera.updateProjectionMatrix();
+ renderer.setSize(w,h);
+}
+new ResizeObserver(resize).observe(scene);
+
+setView('anatomy');
+updateStatus();
+</script>
+</body>
+</html>
+
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Armwrestling Biomechanics 3D</title>
 <style>
